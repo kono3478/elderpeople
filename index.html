@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>あんしん脳トレブロック崩し</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #1e293b; /* 落ち着いたダークグレー */
+            color: #ffffff;
+            font-family: 'Hiragino Kaku Gothic ProN', 'Meiryo', sans-serif;
+            overflow: hidden;
+            touch-action: none;
+        }
+        canvas {
+            /* 目が疲れにくい、昔の黒板やレトロゲームのような深緑色 */
+            background: #064e3b; 
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5);
+            border: 8px solid #f59e0b; /* はっきり見えるオレンジの太い枠 */
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-4">
+
+    <!-- 全体コンテナ -->
+    <div class="w-full max-w-xl flex flex-col items-center">
+        
+        <!-- 得点・情報表示エリア（文字を極めて大きく、はっきりと） -->
+        <div class="w-full bg-stone-900 border-4 border-stone-700 rounded-2xl p-4 mb-4 shadow-xl flex justify-between items-center px-6">
+            <div>
+                <h1 class="text-3xl font-black tracking-wider text-amber-400">脳トレ ブロック崩し</h1>
+                <p class="text-sm font-bold text-stone-300 mt-1">指先を動かして、頭をスッキリ活性化！</p>
+            </div>
+            <div class="flex gap-4">
+                <div class="text-center bg-stone-800 px-3 py-1.5 rounded-xl border-2 border-emerald-500">
+                    <span class="block text-xs font-bold text-emerald-400">今の得点</span>
+                    <span id="scoreVal" class="text-2xl font-black text-white">0</span>
+                </div>
+                <div class="text-center bg-stone-800 px-3 py-1.5 rounded-xl border-2 border-rose-500">
+                    <span class="block text-xs font-bold text-rose-400">持ち球</span>
+                    <span id="livesContainer" class="text-2xl flex gap-1 text-rose-500 font-extrabold">🔴🔴🔴</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- ゲーム画面（Canvas）とボタン類 -->
+        <div class="relative w-full aspect-[4/3] rounded-2xl overflow-hidden">
+            <canvas id="gameCanvas" class="w-full h-full block rounded-2xl"></canvas>
+
+            <!-- 開始・終了時の大きな文字の案内画面 -->
+            <div id="overlay" class="absolute inset-0 bg-stone-950/90 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6 transition-opacity duration-300">
+                <div class="bg-stone-900 rounded-3xl p-8 shadow-2xl border-4 border-amber-400 max-w-md">
+                    <h2 id="overlayTitle" class="text-4xl font-black text-amber-400 mb-4">
+                        脳トレを始める
+                    </h2>
+                    <p id="overlayDesc" class="text-base font-bold text-stone-200 mb-8 leading-relaxed">
+                        下のボタンを押すとスタートします。<br>
+                        落ちてくるボールを、下の「黄色い板」で跳ね返して、上のブロックを消していきましょう。
+                    </p>
+                    <button id="startBtn" class="w-full py-4 bg-amber-500 hover:bg-amber-400 text-stone-950 font-black text-2xl rounded-2xl shadow-xl transform active:scale-95 transition-all border-b-8 border-amber-700">
+                        ゲームを開始する
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 下部操作パネル：休憩ボタンと操作案内 -->
+        <div class="w-full mt-4 flex gap-4 items-stretch">
+            <button id="pauseBtn" class="px-6 py-4 bg-stone-800 hover:bg-stone-700 text-amber-300 border-2 border-amber-500 font-black text-lg rounded-2xl shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 shrink-0">
+                <span id="pauseBtnIcon">⏸</span> <span id="pauseBtnText">ちょっと休憩</span>
+            </button>
+            
+            <div class="flex-grow bg-stone-900/80 border-2 border-stone-700 px-4 py-2 rounded-2xl text-xs font-bold text-stone-300 flex flex-col justify-center">
+                <div>👉 <span class="text-white">動かし方：</span>パソコンは【マウスを動かす】か【矢印キー ← →】</div>
+                <div class="mt-1">👉 スマートフォンは【画面のどこかを指でなぞる】だけです</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const overlay = document.getElementById('overlay');
+        const overlayTitle = document.getElementById('overlayTitle');
+        const overlayDesc = document.getElementById('overlayDesc');
+        const startBtn = document.getElementById('startBtn');
+        const scoreVal = document.getElementById('scoreVal');
+        const livesContainer = document.getElementById('livesContainer');
+        const pauseBtn = document.getElementById('pauseBtn');
+        const pauseBtnText = document.getElementById('pauseBtnText');
+        const pauseBtnIcon = document.getElementById('pauseBtnIcon');
+
+        // 解像度 (Canvasの論理サイズ、十分大きくして見やすく)
+        const BASE_WIDTH = 800;
+        const BASE_HEIGHT = 600;
+        canvas.width = BASE_WIDTH;
+        canvas.height = BASE_HEIGHT;
+
+        // ゲームステート
+        let score = 0;
+        let lives = 3;
+        let gameState = 'START'; // 'START', 'PLAYING', 'PAUSED', 'GAMEOVER', 'WIN'
+
+        // 耳に優しい低めの効果音 (Web Audio API)
+        let audioCtx = null;
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+
+        function playSound(type) {
+            if (!audioCtx) return;
+            try {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                const now = audioCtx.currentTime;
+
+                if (type === 'hit_brick') {
+                    // 木琴のようなぽんっとした優しい中音
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(330, now); // ミ
+                    osc.frequency.exponentialRampToValueAtTime(440, now + 0.15); // ラ
+                    gain.gain.setValueAtTime(0.2, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+                    osc.start(now);
+                    osc.stop(now + 0.15);
+                } else if (type === 'hit_paddle') {
+                    // 太鼓のような、少し低く落ち着いた「ぽん」音
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(220, now); // ラ
+                    osc.frequency.exponentialRampToValueAtTime(165, now + 0.2); // ミ
+                    gain.gain.setValueAtTime(0.3, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+                    osc.start(now);
+                    osc.stop(now + 0.2);
+                } else if (type === 'miss') {
+                    // 「おっと」と思わせる少し気の抜けた和風の低音
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(180, now);
+                    osc.frequency.linearRampToValueAtTime(100, now + 0.4);
+                    gain.gain.setValueAtTime(0.25, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
+                    osc.start(now);
+                    osc.stop(now + 0.4);
+                } else if (type === 'win') {
+                    // おめでたい、穏やかで明るい和風のメロディ（ド・ミ・ソ・ド）
+                    const freqs = [261.6, 329.6, 392.0, 523.3];
+                    freqs.forEach((f, i) => {
+                        const o = audioCtx.createOscillator();
+                        const g = audioCtx.createGain();
+                        o.connect(g);
+                        g.connect(audioCtx.destination);
+                        o.type = 'sine';
+                        o.frequency.setValueAtTime(f, now + i * 0.18);
+                        g.gain.setValueAtTime(0.15, now + i * 0.18);
+                        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.18 + 0.3);
+                        o.start(now + i * 0.18);
+                        o.stop(now + i * 0.18 + 0.3);
+                    });
+                }
+            } catch (e) {
+                console.log('Audio Context Error:', e);
+            }
+        }
+
+        // パドル（板）の設定：打ち返しやすいよう非常に大きく（幅 210px、厚み 24px）
+        const paddle = {
+            width: 210,
+            height: 24,
+            x: (BASE_WIDTH - 210) / 2,
+            y: BASE_HEIGHT - 50,
+            speed: 14,
+            color: '#f59e0b', // はっきり見え、目が疲れないオレンジ黄色
+            isDragging: false
+        };
+
+        // ボールの設定：通常(10px)の3倍近く(28px)大きくし、スピードはゆっくりに調整
+        const ball = {
+            x: BASE_WIDTH / 2,
+            y: BASE_HEIGHT - 100,
+            radius: 14, // 直径28px
+            dx: 3,
+            dy: -3,
+            speed: 4.2, // 高齢者の反応速度に最適化した、ゆったりスピード
+            color: '#ffffff' // 暗い緑に最も引き立つ「白色」
+        };
+
+        // ブロックの設定（数を少なく、1つ1つを巨大に、視認性を最高に）
+        const brickRowCount = 3;    // 行数を減らしてカンタンに
+        const brickColumnCount = 6; // 列数を減らして横幅を大きく
+        const brickPadding = 16;
+        const brickOffsetTop = 80;
+        const brickOffsetLeft = 40;
+        const brickWidth = (BASE_WIDTH - (brickOffsetLeft * 2) - (brickPadding * (brickColumnCount - 1))) / brickColumnCount;
+        const brickHeight = 36; // ブロックを縦に厚くして狙いやすく
+
+        // 高コントラストで見分けやすい厳選された3色（赤、黄、青）
+        const brickColors = ['#ef4444', '#f59e0b', '#3b82f6'];
+
+        let bricks = [];
+        function initBricks() {
+            bricks = [];
+            for (let c = 0; c < brickColumnCount; c++) {
+                bricks[c] = [];
+                for (let r = 0; r < brickRowCount; r++) {
+                    bricks[c][r] = { x: 0, y: 0, status: 1, color: brickColors[r % brickColors.length] };
+                }
+            }
+        }
+
+        // 破壊時に散らばる星（見やすさのための演出）
+        let particles = [];
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 6; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 5,
+                    vy: (Math.random() - 0.5) * 5,
+                    radius: Math.random() * 4 + 4,
+                    alpha: 1,
+                    decay: 0.03,
+                    color: color
+                });
+            }
+        }
+
+        function updateParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.alpha -= p.decay;
+                if (p.alpha <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+
+        function drawParticles() {
+            particles.forEach(p => {
+                ctx.save();
+                ctx.globalAlpha = p.alpha;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            });
+        }
+
+        // キーボード操作
+        let rightPressed = false;
+        let leftPressed = false;
+
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Right' || e.key === 'ArrowRight') rightPressed = true;
+            else if (e.key === 'Left' || e.key === 'ArrowLeft') leftPressed = true;
+        }, false);
+
+        document.addEventListener('keyup', e => {
+            if (e.key === 'Right' || e.key === 'ArrowRight') rightPressed = false;
+            else if (e.key === 'Left' || e.key === 'ArrowLeft') leftPressed = false;
+        }, false);
+
+        // マウスによる移動
+        document.addEventListener('mousemove', e => {
+            if (gameState !== 'PLAYING') return;
+            const relativeX = getCanvasMouseX(e);
+            if (relativeX > 0 && relativeX < canvas.width) {
+                paddle.x = relativeX - paddle.width / 2;
+                keepPaddleInBounds();
+            }
+        });
+
+        // スマホ・タブレットのタッチ操作（どこをなぞってもパドルがスムーズに動くように）
+        canvas.addEventListener('touchstart', e => {
+            if (gameState !== 'PLAYING') return;
+            e.preventDefault();
+            paddle.isDragging = true;
+            movePaddleWithTouch(e.touches[0]);
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', e => {
+            if (gameState !== 'PLAYING' || !paddle.isDragging) return;
+            e.preventDefault();
+            movePaddleWithTouch(e.touches[0]);
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', () => {
+            paddle.isDragging = false;
+        });
+
+        function getCanvasMouseX(e) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            return (e.clientX - rect.left) * scaleX;
+        }
+
+        function movePaddleWithTouch(touch) {
+            const relativeX = getCanvasMouseX(touch);
+            paddle.x = relativeX - paddle.width / 2;
+            keepPaddleInBounds();
+        }
+
+        function keepPaddleInBounds() {
+            if (paddle.x < 0) paddle.x = 0;
+            else if (paddle.x + paddle.width > canvas.width) paddle.x = canvas.width - paddle.width;
+        }
+
+        // 衝突判定（ブロックにボールが当たったか）
+        function collisionDetection() {
+            let activeBricks = 0;
+            for (let c = 0; c < brickColumnCount; c++) {
+                for (let r = 0; r < brickRowCount; r++) {
+                    const b = bricks[c][r];
+                    if (b.status === 1) {
+                        activeBricks++;
+                        if (ball.x + ball.radius > b.x && 
+                            ball.x - ball.radius < b.x + brickWidth && 
+                            ball.y + ball.radius > b.y && 
+                            ball.y - ball.radius < b.y + brickHeight) {
+                            
+                            ball.dy = -ball.dy;
+                            b.status = 0;
+                            score += 10;
+                            scoreVal.textContent = score;
+
+                            playSound('hit_brick');
+                            createParticles(b.x + brickWidth/2, b.y + brickHeight/2, b.color);
+                        }
+                    }
+                }
+            }
+
+            // 全部消したらお祝いクリア画面
+            if (activeBricks === 0 && gameState === 'PLAYING') {
+                gameState = 'WIN';
+                playSound('win');
+                showOverlay('🎉 おめでとうございます！ 🎉', 'すべてのブロックをきれいに崩せました！すばらしい集中力です。', 'もう一度遊ぶ');
+            }
+        }
+
+        // ボールを描画（白く大きく、くっきり見やすい）
+        function drawBall() {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fillStyle = ball.color;
+            // 視認性をさらに上げるための黒い外枠
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#000000';
+            ctx.stroke();
+            ctx.fill();
+            ctx.closePath();
+            ctx.restore();
+        }
+
+        // パドル（打ち返す板）を描画（オレンジ色、輪郭をくっきり黒枠で）
+        function drawPaddle() {
+            ctx.save();
+            ctx.beginPath();
+            ctx.roundRect(paddle.x, paddle.y, paddle.width, paddle.height, 12);
+            ctx.fillStyle = paddle.color;
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = '#ffffff'; // 白い枠線でさらに目立たせる
+            ctx.stroke();
+            ctx.fill();
+            ctx.closePath();
+            ctx.restore();
+        }
+
+        // ブロックを描画（太くて大きく、立体的な縁取り）
+        function drawBricks() {
+            for (let c = 0; c < brickColumnCount; c++) {
+                for (let r = 0; r < brickRowCount; r++) {
+                    if (bricks[c][r].status === 1) {
+                        const brickX = (c * (brickWidth + brickPadding)) + brickOffsetLeft;
+                        const brickY = (r * (brickHeight + brickPadding)) + brickOffsetTop;
+                        bricks[c][r].x = brickX;
+                        bricks[c][r].y = brickY;
+                        
+                        ctx.save();
+                        // 輪郭ありの角丸長方形
+                        ctx.beginPath();
+                        ctx.roundRect(brickX, brickY, brickWidth, brickHeight, 8);
+                        ctx.fillStyle = bricks[c][r].color;
+                        ctx.fill();
+                        ctx.lineWidth = 3;
+                        ctx.strokeStyle = '#ffffff'; // ブロック同士を区別しやすくする白枠
+                        ctx.stroke();
+                        ctx.closePath();
+                        ctx.restore();
+                    }
+                }
+            }
+        }
+
+        // 持ち球（ライフ）表示の更新
+        function updateLivesUI() {
+            livesContainer.textContent = '🔴'.repeat(lives);
+        }
+
+        // ミスしたあとの位置リセット
+        function resetBallAndPaddle() {
+            ball.x = BASE_WIDTH / 2;
+            ball.y = BASE_HEIGHT - 120;
+            // 跳ね返り開始方向を少しランダム（急角度にならないよう安全設計）
+            ball.dx = (Math.random() > 0.5 ? 1.5 : -1.5) * 2;
+            ball.dy = -Math.sqrt(ball.speed * ball.speed - ball.dx * ball.dx);
+            paddle.x = (BASE_WIDTH - paddle.width) / 2;
+        }
+
+        // メインの更新・描画処理
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 背景に薄い格子模様を描いて距離感を掴みやすくする
+            ctx.save();
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+            ctx.lineWidth = 2;
+            for (let x = 0; x < canvas.width; x += 50) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+            }
+            for (let y = 0; y < canvas.height; y += 50) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+                ctx.stroke();
+            }
+            ctx.restore();
+
+            drawBricks();
+            drawBall();
+            drawPaddle();
+            drawParticles();
+
+            if (gameState === 'PLAYING') {
+                collisionDetection();
+                updateParticles();
+
+                // 左右の壁でのバウンド
+                if (ball.x + ball.dx > canvas.width - ball.radius || ball.x + ball.dx < ball.radius) {
+                    ball.dx = -ball.dx;
+                }
+                // 天井でのバウンド
+                if (ball.y + ball.dy < ball.radius) {
+                    ball.dy = -ball.dy;
+                } 
+                // パドルの高さ付近に到達した時
+                else if (ball.y + ball.dy > canvas.height - ball.radius - 50) {
+                    // パドルの上で打ち返した
+                    if (ball.x > paddle.x && ball.x < paddle.x + paddle.width) {
+                        playSound('hit_paddle');
+                        // 当たった位置で少しだけ角度調整（極端に速くならないよう、速度は固定維持）
+                        let hitPoint = (ball.x - (paddle.x + paddle.width / 2)) / (paddle.width / 2);
+                        // 反射角度の上限を設定（真横に飛ばないように優しく）
+                        let limitHitPoint = Math.max(-0.7, Math.min(0.7, hitPoint));
+                        ball.dx = limitHitPoint * ball.speed;
+                        ball.dy = -Math.sqrt(Math.abs(ball.speed * ball.speed - ball.dx * ball.dx));
+                    } 
+                    // ボールが下部に落下してしまった
+                    else if (ball.y + ball.dy > canvas.height - ball.radius) {
+                        lives--;
+                        updateLivesUI();
+                        playSound('miss');
+                        createParticles(ball.x, ball.y, '#ffffff');
+
+                        if (lives <= 0) {
+                            gameState = 'GAMEOVER';
+                            showOverlay('どんまいです！休憩しましょう', '焦らなくて大丈夫です。一呼吸おいて、もう一度ゆっくり挑戦してみましょう！', 'もう一回挑戦する');
+                        } else {
+                            resetBallAndPaddle();
+                        }
+                    }
+                }
+
+                // キーボード操作の移動処理
+                if (rightPressed && paddle.x < canvas.width - paddle.width) {
+                    paddle.x += paddle.speed;
+                } else if (leftPressed && paddle.x > 0) {
+                    paddle.x -= paddle.speed;
+                }
+
+                ball.x += ball.dx;
+                ball.y += ball.dy;
+            }
+
+            requestAnimationFrame(draw);
+        }
+
+        // メッセージ画面の表示切り替え
+        function showOverlay(title, description, buttonText) {
+            overlayTitle.textContent = title;
+            overlayDesc.textContent = description;
+            startBtn.textContent = buttonText;
+            overlay.classList.remove('opacity-0', 'pointer-events-none');
+        }
+
+        function hideOverlay() {
+            overlay.classList.add('opacity-0', 'pointer-events-none');
+        }
+
+        // ゲームの新規開始/再開処理
+        function startGame() {
+            initAudio(); // 最初の動作でブラウザの音声を有効にする
+            hideOverlay();
+            score = 0;
+            scoreVal.textContent = score;
+            lives = 3;
+            updateLivesUI();
+            initBricks();
+            resetBallAndPaddle();
+            gameState = 'PLAYING';
+            
+            // 一時停止ボタンを「休憩」にリセット
+            pauseBtnText.textContent = 'ちょっと休憩';
+            pauseBtnIcon.textContent = '⏸';
+        }
+
+        // 一時停止（ちょっと休憩）ボタンの処理
+        pauseBtn.addEventListener('click', () => {
+            initAudio();
+            if (gameState === 'PLAYING') {
+                gameState = 'PAUSED';
+                pauseBtnText.textContent = '再開する';
+                pauseBtnIcon.textContent = '▶';
+                showOverlay('ちょっと休憩中', '息を整えて、ご自身のペースでゆっくり進めましょう。', 'ゲームを再開する');
+            } else if (gameState === 'PAUSED') {
+                hideOverlay();
+                gameState = 'PLAYING';
+                pauseBtnText.textContent = 'ちょっと休憩';
+                pauseBtnIcon.textContent = '⏸';
+            }
+        });
+
+        // スタートボタン（案内画面の中のボタン）
+        startBtn.addEventListener('click', () => {
+            if (gameState === 'PAUSED') {
+                // 休憩からの復帰
+                hideOverlay();
+                gameState = 'PLAYING';
+                pauseBtnText.textContent = 'ちょっと休憩';
+                pauseBtnIcon.textContent = '⏸';
+            } else {
+                // 完全なスタート
+                startGame();
+            }
+        });
+
+        // 初期実行
+        initBricks();
+        updateLivesUI();
+        draw(); // 描画ループ起動
+    </script>
+</body>
+</html>
